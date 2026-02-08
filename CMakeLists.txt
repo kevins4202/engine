@@ -67,6 +67,18 @@ enable_sanitizers(tests)
 include(GoogleTest)
 gtest_discover_tests(tests)
 
+# Exchange server
+add_executable(exchange src/main.cpp)
+target_link_libraries(exchange PRIVATE engine_core asio_lib)
+
+# CLI client
+add_executable(client tools/client/client.cpp)
+target_link_libraries(client PRIVATE engine_core asio_lib)
+
+# Load generator
+add_executable(load_generator tools/load_generator/load_generator.cpp)
+target_link_libraries(load_generator PRIVATE engine_core asio_lib)
+
 # Benchmarks (built in Release mode for accurate measurements)
 add_executable(bench_orderbook bench/bench_orderbook.cpp)
 target_link_libraries(bench_orderbook PRIVATE engine_core benchmark::benchmark)

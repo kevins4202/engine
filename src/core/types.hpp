@@ -75,6 +75,20 @@ struct OrderIdHash {
     }
 };
 
+// Client/trader identifier for self-trade prevention
+class ClientId {
+public:
+    constexpr ClientId() = default;
+    constexpr explicit ClientId(uint64_t id) : id_(id) {}
+
+    [[nodiscard]] constexpr uint64_t value() const { return id_; }
+
+    constexpr auto operator<=>(const ClientId&) const = default;
+
+private:
+    uint64_t id_{0};
+};
+
 enum class Side {
     BUY,
     SELL

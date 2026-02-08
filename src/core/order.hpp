@@ -6,6 +6,7 @@ namespace engine {
 
 struct Order {
     OrderId id;
+    ClientId client_id{};
     Price price;
     Quantity quantity;
     Quantity filled_quantity{};

@@ -136,12 +136,21 @@ private:
 
             while (!order.is_filled() && !level.empty()) {
                 Order& resting = level.front();
+
+                // Self-trade prevention: cancel resting order if same client
+                if (resting.client_id != ClientId{} && resting.client_id == order.client_id) {
+                    order_locations_.erase(resting.id);
+                    level.update_total_quantity(resting.remaining_quantity());
+                    level.pop_front();
+                    continue;
+                }
+
                 Quantity fill_qty = std::min(order.remaining_quantity(), resting.remaining_quantity());
 
                 trades.push_back(Trade{
                     .aggressive_order_id = order.id,
                     .passive_order_id = resting.id,
-                    .price = resting.price,  // Trade at passive order's price
+                    .price = resting.price,
                     .quantity = fill_qty
                 });
 
@@ -177,12 +186,21 @@ private:
 
             while (!order.is_filled() && !level.empty()) {
                 Order& resting = level.front();
+
+                // Self-trade prevention: cancel resting order if same client
+                if (resting.client_id != ClientId{} && resting.client_id == order.client_id) {
+                    order_locations_.erase(resting.id);
+                    level.update_total_quantity(resting.remaining_quantity());
+                    level.pop_front();
+                    continue;
+                }
+
                 Quantity fill_qty = std::min(order.remaining_quantity(), resting.remaining_quantity());
 
                 trades.push_back(Trade{
                     .aggressive_order_id = order.id,
                     .passive_order_id = resting.id,
-                    .price = resting.price,  // Trade at passive order's price
+                    .price = resting.price,
                     .quantity = fill_qty
                 });
 

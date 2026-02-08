@@ -388,3 +388,74 @@ TEST_F(MatchingEngineTest, BookStateAfterPartialMatch) {
     ASSERT_NE(remaining, nullptr);
     EXPECT_EQ(remaining->remaining_quantity().value(), 70);
 }
+
+// ==================== Self-trade prevention tests ====================
+
+TEST_F(MatchingEngineTest, STPCancelsRestingOrderSameClient) {
+    ClientId client{1};
+
+    // Client 1 places a sell
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{50}, OrderType::LIMIT, client);
+    // Client 1 places a buy that would cross — STP should cancel the resting sell
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::LIMIT, client);
+
+    // No trade should occur
+    EXPECT_TRUE(result.trades.empty());
+    // The buy should rest on the book (sell was cancelled by STP)
+    EXPECT_TRUE(result.resting_order_id.has_value());
+    EXPECT_EQ(result.status, OrderStatus::NEW);
+    EXPECT_EQ(engine.book().ask_levels(), 0);
+    EXPECT_EQ(engine.book().bid_levels(), 1);
+}
+
+TEST_F(MatchingEngineTest, STPDoesNotAffectDifferentClients) {
+    ClientId client1{1};
+    ClientId client2{2};
+
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{50}, OrderType::LIMIT, client1);
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::LIMIT, client2);
+
+    // Different clients — should match normally
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].quantity.value(), 50);
+    EXPECT_EQ(result.status, OrderStatus::FILLED);
+}
+
+TEST_F(MatchingEngineTest, STPSkipsOwnOrderMatchesBehind) {
+    ClientId client1{1};
+    ClientId client2{2};
+
+    // Client 1 sells 50 at 100, Client 2 sells 50 at 100 (behind in queue)
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{50}, OrderType::LIMIT, client1);
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{50}, OrderType::LIMIT, client2);
+
+    // Client 1 buys 50 — should skip own sell, match against client 2's sell
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::LIMIT, client1);
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].quantity.value(), 50);
+    EXPECT_EQ(result.status, OrderStatus::FILLED);
+    // Client 1's sell was cancelled by STP, client 2's sell was matched
+    EXPECT_EQ(engine.book().ask_levels(), 0);
+}
+
+TEST_F(MatchingEngineTest, STPWithDefaultClientIdDoesNotPrevent) {
+    // Default ClientId{0} should not trigger STP (allows anonymous orders)
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.status, OrderStatus::FILLED);
+}
+
+TEST_F(MatchingEngineTest, STPMarketOrderSkipsSameClient) {
+    ClientId client{1};
+
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{50}, OrderType::LIMIT, client);
+    auto result = engine.process(Side::BUY, Price{0}, Quantity{50}, OrderType::MARKET, client);
+
+    // Self-trade prevented, no match, market order cancelled
+    EXPECT_TRUE(result.trades.empty());
+    EXPECT_EQ(result.status, OrderStatus::CANCELLED);
+    EXPECT_EQ(engine.book().ask_levels(), 0);
+}

@@ -13,11 +13,13 @@ public:
         OrderStatus status;
     };
 
-    Result process(Side side, Price price, Quantity qty, OrderType type = OrderType::LIMIT) {
+    Result process(Side side, Price price, Quantity qty, OrderType type = OrderType::LIMIT,
+                   ClientId client_id = ClientId{}) {
         OrderId id{next_order_id_++};
 
         Order order{
             .id = id,
+            .client_id = client_id,
             .price = price,
             .quantity = qty,
             .filled_quantity = Quantity{0},

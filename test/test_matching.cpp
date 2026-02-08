@@ -1,0 +1,219 @@
+#include <gtest/gtest.h>
+#include "orderbook/matching_engine.hpp"
+
+using namespace engine;
+
+class MatchingEngineTest : public ::testing::Test {
+protected:
+    MatchingEngine engine;
+};
+
+// Basic order submission tests
+TEST_F(MatchingEngineTest, NewOrderNoMatch) {
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+
+    EXPECT_TRUE(result.trades.empty());
+    EXPECT_TRUE(result.resting_order_id.has_value());
+    EXPECT_EQ(result.status, OrderStatus::NEW);
+}
+
+TEST_F(MatchingEngineTest, OrderIdsAreUnique) {
+    auto result1 = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+    auto result2 = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+
+    EXPECT_NE(result1.resting_order_id.value(), result2.resting_order_id.value());
+}
+
+// Full fill tests
+TEST_F(MatchingEngineTest, FullFillExactMatch) {
+    engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+    auto result = engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].quantity.value(), 50);
+    EXPECT_EQ(result.trades[0].price.to_double(), 100.0);
+    EXPECT_EQ(result.status, OrderStatus::FILLED);
+    EXPECT_FALSE(result.resting_order_id.has_value());
+}
+
+TEST_F(MatchingEngineTest, BuyMatchesAtAskPrice) {
+    engine.process(Side::SELL, Price::from_double(99.0), Quantity{50});
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+
+    ASSERT_EQ(result.trades.size(), 1);
+    // Trade should occur at the passive (resting) order's price
+    EXPECT_EQ(result.trades[0].price.to_double(), 99.0);
+}
+
+TEST_F(MatchingEngineTest, SellMatchesAtBidPrice) {
+    engine.process(Side::BUY, Price::from_double(101.0), Quantity{50});
+    auto result = engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+
+    ASSERT_EQ(result.trades.size(), 1);
+    // Trade should occur at the passive (resting) order's price
+    EXPECT_EQ(result.trades[0].price.to_double(), 101.0);
+}
+
+// Partial fill tests
+TEST_F(MatchingEngineTest, PartialFillBuy) {
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{30});
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].quantity.value(), 30);
+    EXPECT_EQ(result.status, OrderStatus::PARTIAL);
+    EXPECT_TRUE(result.resting_order_id.has_value());
+
+    // Remaining 20 should be resting
+    const Order* resting = engine.book().get_order(result.resting_order_id.value());
+    ASSERT_NE(resting, nullptr);
+    EXPECT_EQ(resting->remaining_quantity().value(), 20);
+}
+
+TEST_F(MatchingEngineTest, PartialFillSell) {
+    engine.process(Side::BUY, Price::from_double(100.0), Quantity{30});
+    auto result = engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].quantity.value(), 30);
+    EXPECT_EQ(result.status, OrderStatus::PARTIAL);
+    EXPECT_TRUE(result.resting_order_id.has_value());
+}
+
+// Price-time priority tests
+TEST_F(MatchingEngineTest, PricePriorityBuySide) {
+    auto r1 = engine.process(Side::BUY, Price::from_double(99.0), Quantity{50});
+    auto r2 = engine.process(Side::BUY, Price::from_double(101.0), Quantity{50});
+    auto r3 = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+
+    // Sell should match highest bid first (101)
+    auto result = engine.process(Side::SELL, Price::from_double(99.0), Quantity{50});
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].passive_order_id, r2.resting_order_id.value());
+    EXPECT_EQ(result.trades[0].price.to_double(), 101.0);
+}
+
+TEST_F(MatchingEngineTest, PricePrioritySellSide) {
+    auto r1 = engine.process(Side::SELL, Price::from_double(101.0), Quantity{50});
+    auto r2 = engine.process(Side::SELL, Price::from_double(99.0), Quantity{50});
+    auto r3 = engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+
+    // Buy should match lowest ask first (99)
+    auto result = engine.process(Side::BUY, Price::from_double(101.0), Quantity{50});
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].passive_order_id, r2.resting_order_id.value());
+    EXPECT_EQ(result.trades[0].price.to_double(), 99.0);
+}
+
+TEST_F(MatchingEngineTest, TimePriority) {
+    auto r1 = engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+    auto r2 = engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+    auto r3 = engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+
+    // Buy should match first order at this price (FIFO)
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].passive_order_id, r1.resting_order_id.value());
+}
+
+// Multiple fills
+TEST_F(MatchingEngineTest, MultipleFillsSingleOrder) {
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{30});
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{30});
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{30});
+
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{80});
+
+    ASSERT_EQ(result.trades.size(), 3);
+    EXPECT_EQ(result.trades[0].quantity.value(), 30);
+    EXPECT_EQ(result.trades[1].quantity.value(), 30);
+    EXPECT_EQ(result.trades[2].quantity.value(), 20);  // Partial fill of third order
+
+    // 10 remaining in ask book
+    EXPECT_EQ(engine.book().best_ask()->to_double(), 100.0);
+}
+
+TEST_F(MatchingEngineTest, MultiplePriceLevelsFilled) {
+    engine.process(Side::SELL, Price::from_double(99.0), Quantity{25});
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{25});
+    engine.process(Side::SELL, Price::from_double(101.0), Quantity{25});
+
+    auto result = engine.process(Side::BUY, Price::from_double(101.0), Quantity{60});
+
+    ASSERT_EQ(result.trades.size(), 3);
+    // Should match in price order: 99, 100, 101
+    EXPECT_EQ(result.trades[0].price.to_double(), 99.0);
+    EXPECT_EQ(result.trades[1].price.to_double(), 100.0);
+    EXPECT_EQ(result.trades[2].price.to_double(), 101.0);
+
+    // 15 remaining at 101
+    EXPECT_EQ(engine.book().best_ask()->to_double(), 101.0);
+}
+
+// Cancel tests
+TEST_F(MatchingEngineTest, CancelRestingOrder) {
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+    OrderId id = result.resting_order_id.value();
+
+    auto cancel_result = engine.cancel(id);
+    EXPECT_EQ(cancel_result.status, OrderStatus::CANCELLED);
+    EXPECT_TRUE(cancel_result.trades.empty());
+
+    EXPECT_FALSE(engine.book().best_bid().has_value());
+}
+
+TEST_F(MatchingEngineTest, CancelNonExistent) {
+    auto result = engine.cancel(OrderId{999});
+    EXPECT_EQ(result.status, OrderStatus::REJECTED);
+}
+
+// Self-crossing (buy price >= ask price triggers match)
+TEST_F(MatchingEngineTest, CrossingOrders) {
+    engine.process(Side::SELL, Price::from_double(99.0), Quantity{50});
+
+    // This buy should cross with the ask
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.status, OrderStatus::FILLED);
+    EXPECT_FALSE(engine.book().best_ask().has_value());
+    EXPECT_FALSE(engine.book().best_bid().has_value());
+}
+
+// Aggressive/passive order ID tracking
+TEST_F(MatchingEngineTest, AggressivePassiveOrderIds) {
+    auto passive_result = engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+    auto aggressive_result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+
+    ASSERT_EQ(aggressive_result.trades.size(), 1);
+    const auto& trade = aggressive_result.trades[0];
+
+    // The buy order is the aggressor (taker)
+    EXPECT_NE(trade.aggressive_order_id, passive_result.resting_order_id.value());
+    // The sell order was passive (maker)
+    EXPECT_EQ(trade.passive_order_id, passive_result.resting_order_id.value());
+}
+
+// Book state after operations
+TEST_F(MatchingEngineTest, BookStateAfterFullMatch) {
+    engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+
+    EXPECT_EQ(engine.book().bid_levels(), 0);
+    EXPECT_EQ(engine.book().ask_levels(), 0);
+}
+
+TEST_F(MatchingEngineTest, BookStateAfterPartialMatch) {
+    engine.process(Side::BUY, Price::from_double(100.0), Quantity{100});
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{30});
+
+    EXPECT_EQ(engine.book().bid_levels(), 1);
+    EXPECT_EQ(engine.book().ask_levels(), 0);
+
+    const Order* remaining = engine.book().get_order(OrderId{1});
+    ASSERT_NE(remaining, nullptr);
+    EXPECT_EQ(remaining->remaining_quantity().value(), 70);
+}

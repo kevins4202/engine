@@ -23,6 +23,15 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(googletest)
 
+# Fetch Google Benchmark
+FetchContent_Declare(
+    googlebenchmark
+    GIT_REPOSITORY https://github.com/google/benchmark.git
+    GIT_TAG v1.8.3
+)
+set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(googlebenchmark)
+
 # Fetch standalone ASIO (no Boost)
 FetchContent_Declare(
     asio
@@ -41,7 +50,7 @@ add_library(asio_lib INTERFACE)
 target_include_directories(asio_lib INTERFACE ${asio_SOURCE_DIR}/asio/include)
 target_compile_definitions(asio_lib INTERFACE ASIO_STANDALONE ASIO_NO_DEPRECATED)
 
-# Core + protocol tests (no networking dependency)
+# Tests
 add_executable(tests
     test/test_types.cpp
     test/test_price_level.cpp
@@ -49,6 +58,7 @@ add_executable(tests
     test/test_matching.cpp
     test/test_protocol.cpp
     test/test_request_queue.cpp
+    test/test_integration.cpp
 )
 target_link_libraries(tests PRIVATE engine_core GTest::gtest_main)
 set_project_warnings(tests)
@@ -56,3 +66,10 @@ enable_sanitizers(tests)
 
 include(GoogleTest)
 gtest_discover_tests(tests)
+
+# Benchmarks (built in Release mode for accurate measurements)
+add_executable(bench_orderbook bench/bench_orderbook.cpp)
+target_link_libraries(bench_orderbook PRIVATE engine_core benchmark::benchmark)
+
+add_executable(bench_matching bench/bench_matching.cpp)
+target_link_libraries(bench_matching PRIVATE engine_core benchmark::benchmark)

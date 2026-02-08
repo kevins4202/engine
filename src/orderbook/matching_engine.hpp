@@ -25,6 +25,16 @@ public:
             .type = type
         };
 
+        // FOK: reject immediately if full quantity is not available
+        if (type == OrderType::FOK) {
+            Quantity available = (side == Side::BUY)
+                ? book_.available_ask_quantity(price)
+                : book_.available_bid_quantity(price);
+            if (available < qty) {
+                return Result{.trades = {}, .resting_order_id = std::nullopt, .status = OrderStatus::REJECTED};
+            }
+        }
+
         auto trades = book_.add_order(order);
 
         // Determine final status
@@ -34,14 +44,20 @@ public:
         if (order.is_filled()) {
             status = OrderStatus::FILLED;
         } else if (order.filled_quantity > Quantity{0}) {
-            status = OrderStatus::PARTIAL;
             if (type == OrderType::LIMIT) {
-                resting_id = id;  // Partial fill, rest is resting
+                status = OrderStatus::PARTIAL;
+                resting_id = id;
+            } else {
+                // IOC/MARKET: unfilled remainder is cancelled
+                status = OrderStatus::CANCELLED;
             }
         } else {
-            status = OrderStatus::NEW;
             if (type == OrderType::LIMIT) {
-                resting_id = id;  // No fill, entire order is resting
+                status = OrderStatus::NEW;
+                resting_id = id;
+            } else {
+                // IOC/MARKET with no fills
+                status = OrderStatus::CANCELLED;
             }
         }
 

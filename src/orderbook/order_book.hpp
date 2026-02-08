@@ -80,6 +80,26 @@ public:
     [[nodiscard]] size_t bid_levels() const { return bids_.size(); }
     [[nodiscard]] size_t ask_levels() const { return asks_.size(); }
 
+    // Total available quantity on ask side at or below max_price.
+    [[nodiscard]] Quantity available_ask_quantity(Price max_price) const {
+        Quantity total{0};
+        for (const auto& [price, level] : asks_) {
+            if (price > max_price) break;
+            total += level.total_quantity();
+        }
+        return total;
+    }
+
+    // Total available quantity on bid side at or above min_price.
+    [[nodiscard]] Quantity available_bid_quantity(Price min_price) const {
+        Quantity total{0};
+        for (const auto& [price, level] : bids_) {
+            if (price < min_price) break;
+            total += level.total_quantity();
+        }
+        return total;
+    }
+
     [[nodiscard]] const Order* get_order(OrderId id) const {
         auto loc_it = order_locations_.find(id);
         if (loc_it == order_locations_.end()) {
@@ -104,12 +124,13 @@ public:
 private:
     std::vector<Trade> match_buy(Order& order) {
         std::vector<Trade> trades;
+        bool is_market = order.type == OrderType::MARKET;
 
         while (!order.is_filled() && !asks_.empty()) {
             auto& [ask_price, level] = *asks_.begin();
 
-            // Buy order can match if its price >= ask price
-            if (order.price < ask_price) {
+            // Market orders match at any price; limit-like orders check price
+            if (!is_market && order.price < ask_price) {
                 break;
             }
 
@@ -144,12 +165,13 @@ private:
 
     std::vector<Trade> match_sell(Order& order) {
         std::vector<Trade> trades;
+        bool is_market = order.type == OrderType::MARKET;
 
         while (!order.is_filled() && !bids_.empty()) {
             auto& [bid_price, level] = *bids_.begin();
 
-            // Sell order can match if its price <= bid price
-            if (order.price > bid_price) {
+            // Market orders match at any price; limit-like orders check price
+            if (!is_market && order.price > bid_price) {
                 break;
             }
 

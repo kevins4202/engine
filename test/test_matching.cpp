@@ -197,6 +197,177 @@ TEST_F(MatchingEngineTest, AggressivePassiveOrderIds) {
     EXPECT_EQ(trade.passive_order_id, passive_result.resting_order_id.value());
 }
 
+// ==================== MARKET order tests ====================
+
+TEST_F(MatchingEngineTest, MarketBuyFullFill) {
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+    auto result = engine.process(Side::BUY, Price{0}, Quantity{50}, OrderType::MARKET);
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].quantity.value(), 50);
+    EXPECT_EQ(result.trades[0].price.to_double(), 100.0);
+    EXPECT_EQ(result.status, OrderStatus::FILLED);
+    EXPECT_FALSE(result.resting_order_id.has_value());
+}
+
+TEST_F(MatchingEngineTest, MarketSellFullFill) {
+    engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});
+    auto result = engine.process(Side::SELL, Price{0}, Quantity{50}, OrderType::MARKET);
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].quantity.value(), 50);
+    EXPECT_EQ(result.trades[0].price.to_double(), 100.0);
+    EXPECT_EQ(result.status, OrderStatus::FILLED);
+}
+
+TEST_F(MatchingEngineTest, MarketBuyPartialFillCancelsRemainder) {
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{30});
+    auto result = engine.process(Side::BUY, Price{0}, Quantity{50}, OrderType::MARKET);
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].quantity.value(), 30);
+    EXPECT_EQ(result.status, OrderStatus::CANCELLED);
+    EXPECT_FALSE(result.resting_order_id.has_value());
+}
+
+TEST_F(MatchingEngineTest, MarketBuyNoLiquidity) {
+    auto result = engine.process(Side::BUY, Price{0}, Quantity{50}, OrderType::MARKET);
+
+    EXPECT_TRUE(result.trades.empty());
+    EXPECT_EQ(result.status, OrderStatus::CANCELLED);
+    EXPECT_FALSE(result.resting_order_id.has_value());
+}
+
+TEST_F(MatchingEngineTest, MarketBuySweepsMultipleLevels) {
+    engine.process(Side::SELL, Price::from_double(99.0), Quantity{20});
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{20});
+    engine.process(Side::SELL, Price::from_double(101.0), Quantity{20});
+
+    auto result = engine.process(Side::BUY, Price{0}, Quantity{50}, OrderType::MARKET);
+
+    ASSERT_EQ(result.trades.size(), 3);
+    EXPECT_EQ(result.trades[0].price.to_double(), 99.0);
+    EXPECT_EQ(result.trades[1].price.to_double(), 100.0);
+    EXPECT_EQ(result.trades[2].price.to_double(), 101.0);
+    EXPECT_EQ(result.trades[2].quantity.value(), 10);
+    EXPECT_EQ(result.status, OrderStatus::FILLED);
+}
+
+TEST_F(MatchingEngineTest, MarketOrderNeverRests) {
+    auto result = engine.process(Side::BUY, Price{0}, Quantity{50}, OrderType::MARKET);
+
+    EXPECT_FALSE(result.resting_order_id.has_value());
+    EXPECT_EQ(engine.book().bid_levels(), 0);
+    EXPECT_EQ(engine.book().ask_levels(), 0);
+}
+
+// ==================== IOC order tests ====================
+
+TEST_F(MatchingEngineTest, IOCFullFill) {
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::IOC);
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].quantity.value(), 50);
+    EXPECT_EQ(result.status, OrderStatus::FILLED);
+}
+
+TEST_F(MatchingEngineTest, IOCPartialFillCancelsRemainder) {
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{30});
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::IOC);
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].quantity.value(), 30);
+    EXPECT_EQ(result.status, OrderStatus::CANCELLED);
+    EXPECT_FALSE(result.resting_order_id.has_value());
+    EXPECT_EQ(engine.book().bid_levels(), 0);
+}
+
+TEST_F(MatchingEngineTest, IOCNoMatch) {
+    engine.process(Side::SELL, Price::from_double(101.0), Quantity{50});
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::IOC);
+
+    EXPECT_TRUE(result.trades.empty());
+    EXPECT_EQ(result.status, OrderStatus::CANCELLED);
+    EXPECT_FALSE(result.resting_order_id.has_value());
+    EXPECT_EQ(engine.book().bid_levels(), 0);
+}
+
+TEST_F(MatchingEngineTest, IOCNeverRests) {
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::IOC);
+
+    EXPECT_FALSE(result.resting_order_id.has_value());
+    EXPECT_EQ(engine.book().bid_levels(), 0);
+}
+
+// ==================== FOK order tests ====================
+
+TEST_F(MatchingEngineTest, FOKFullFill) {
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{50});
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::FOK);
+
+    ASSERT_EQ(result.trades.size(), 1);
+    EXPECT_EQ(result.trades[0].quantity.value(), 50);
+    EXPECT_EQ(result.status, OrderStatus::FILLED);
+}
+
+TEST_F(MatchingEngineTest, FOKRejectedInsufficientQuantity) {
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{30});
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::FOK);
+
+    EXPECT_TRUE(result.trades.empty());
+    EXPECT_EQ(result.status, OrderStatus::REJECTED);
+    EXPECT_FALSE(result.resting_order_id.has_value());
+    // The existing sell should still be untouched
+    EXPECT_EQ(engine.book().ask_levels(), 1);
+}
+
+TEST_F(MatchingEngineTest, FOKRejectedNoLiquidity) {
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::FOK);
+
+    EXPECT_TRUE(result.trades.empty());
+    EXPECT_EQ(result.status, OrderStatus::REJECTED);
+}
+
+TEST_F(MatchingEngineTest, FOKRejectedPriceTooLow) {
+    engine.process(Side::SELL, Price::from_double(101.0), Quantity{50});
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::FOK);
+
+    EXPECT_TRUE(result.trades.empty());
+    EXPECT_EQ(result.status, OrderStatus::REJECTED);
+    // Existing sell untouched
+    EXPECT_EQ(engine.book().ask_levels(), 1);
+}
+
+TEST_F(MatchingEngineTest, FOKFillsAcrossMultipleLevels) {
+    engine.process(Side::SELL, Price::from_double(99.0), Quantity{20});
+    engine.process(Side::SELL, Price::from_double(100.0), Quantity{30});
+
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::FOK);
+
+    ASSERT_EQ(result.trades.size(), 2);
+    EXPECT_EQ(result.trades[0].quantity.value(), 20);
+    EXPECT_EQ(result.trades[1].quantity.value(), 30);
+    EXPECT_EQ(result.status, OrderStatus::FILLED);
+    EXPECT_EQ(engine.book().ask_levels(), 0);
+}
+
+TEST_F(MatchingEngineTest, FOKSellRejectedInsufficientBids) {
+    engine.process(Side::BUY, Price::from_double(100.0), Quantity{30});
+    auto result = engine.process(Side::SELL, Price::from_double(100.0), Quantity{50}, OrderType::FOK);
+
+    EXPECT_TRUE(result.trades.empty());
+    EXPECT_EQ(result.status, OrderStatus::REJECTED);
+    EXPECT_EQ(engine.book().bid_levels(), 1);
+}
+
+TEST_F(MatchingEngineTest, FOKNeverRests) {
+    auto result = engine.process(Side::BUY, Price::from_double(100.0), Quantity{50}, OrderType::FOK);
+
+    EXPECT_FALSE(result.resting_order_id.has_value());
+    EXPECT_EQ(engine.book().bid_levels(), 0);
+}
+
 // Book state after operations
 TEST_F(MatchingEngineTest, BookStateAfterFullMatch) {
     engine.process(Side::BUY, Price::from_double(100.0), Quantity{50});

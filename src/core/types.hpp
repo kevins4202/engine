@@ -3,6 +3,7 @@
 #include <compare>
 #include <cstdint>
 #include <cmath>
+#include <functional>
 
 namespace engine {
 

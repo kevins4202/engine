@@ -47,9 +47,25 @@ Run a load test:
 
 ## Tests
 
+Build and run with sanitizers (ASan + UBSan enabled automatically in Debug):
+
 ```bash
-ctest --test-dir build --output-on-failure
+cmake -B build/debug -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/debug --target tests
+ctest --test-dir build/debug --output-on-failure
 ```
+
+111 tests across 7 files, organized bottom-up by layer:
+
+| File | What it covers |
+|------|----------------|
+| `test_types.cpp` | `Price`, `Quantity`, `OrderId` — arithmetic, comparisons, fixed-point round-trips |
+| `test_price_level.cpp` | FIFO ordering, `total_quantity` bookkeeping, mid-queue removal |
+| `test_order_book.cpp` | Bid/ask ordering, cancel, `order_locations` index correctness |
+| `test_matching.cpp` | All order types, price-time priority, STP, status codes |
+| `test_protocol.cpp` | Encoder/decoder round-trips, message sizes, decoder edge cases |
+| `test_request_queue.cpp` | Thread-safe push/pop, blocking pop, shutdown, multi-producer |
+| `test_integration.cpp` | Multi-step scenarios: book sweeps, partial fill then cancel, STP across clients, FOK boundaries |
 
 ## Benchmarks
 

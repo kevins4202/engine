@@ -53,7 +53,7 @@ int main(int argc, char* argv[]) {
 
     // Run ASIO on a separate thread to handle network I/O
     std::thread io_thread([&io] {
-        asio::io_context::work guard(io);
+        auto guard = asio::make_work_guard(io);
         io.run();
     });
 
